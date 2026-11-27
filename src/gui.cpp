@@ -136,6 +136,7 @@ static bool havePic = false;
 static Depth::Params params;
 static Depth::Look look;
 static int jpegQuality = 95;
+static bool save16 = false;   // 16-bit grey PNGs (65536 depth steps)
 
 enum View { V_WIPE, V_DEPTH, V_PICTURE };
 static int viewMode = V_WIPE;
@@ -218,15 +219,15 @@ static bool openPicture(const std::string& path) {
 
 static std::string defaultOut(const std::string& path) {
     const fs::path p = fs::u8path(path);
-    return (p.parent_path() / (p.stem().u8string() + "_depth.jpg")).u8string();
+    return (p.parent_path() / (p.stem().u8string() + (save16 ? "_depth.png" : "_depth.jpg"))).u8string();
 }
 
 // several pictures at once: each gets <name>_depth.jpg beside it, with the settings as they are; the last one shows
 static void startBatch(std::vector<std::string> files) {
     joinWorker();
     busy = true; progress = 0.0f;
-    const auto prm = params; const auto lk = look; const int q = jpegQuality;
-    worker = std::thread([files, prm, lk, q] {
+    const auto prm = params; const auto lk = look; const int q = jpegQuality; const bool b16 = save16;
+    worker = std::thread([files, prm, lk, q, b16] {
         std::string err;
         if (!Depth::loaded() && !Depth::load(err, say)) { say(err); busy = false; progress = -1.0f; return; }
         int done = 0;
@@ -236,7 +237,7 @@ static void startBatch(std::vector<std::string> files) {
             uint8_t* px = stbi_load(files[i].c_str(), &w, &h, &n, 3);
             if (!px) continue;
             std::vector<float> d;
-            if (Depth::estimate(px, w, h, prm, d, err) && saveDepth(defaultOut(files[i]), Depth::render(d, lk), w, h, Depth::channels(lk), q)) ++done;
+            if (Depth::estimate(px, w, h, prm, d, err) && writeDepth(defaultOut(files[i]), d, lk, w, h, q, b16)) ++done;
             stbi_image_free(px);
             progress = (float)(i + 1) / files.size();
         }
@@ -254,16 +255,17 @@ static void dropFiles(const std::vector<std::string>& files) {
 
 static void saveAs() {
     if (!havePic || pic.depth.empty()) return;
-    const std::string p = fileDialog(true, "JPEG|*.jpg|PNG (lossless)|*.png|", "jpg", defaultOut(pic.path));
+    const std::string p = save16 ? fileDialog(true, "PNG 16-bit grey|*.png|JPEG|*.jpg|", "png", defaultOut(pic.path))
+                                    : fileDialog(true, "JPEG|*.jpg|PNG (lossless)|*.png|", "jpg", defaultOut(pic.path));
     if (p.empty()) return;
-    if (saveDepth(p, Depth::render(pic.depth, look), pic.w, pic.h, Depth::channels(look), jpegQuality)) say("Saved " + p);
+    if (writeDepth(p, pic.depth, look, pic.w, pic.h, jpegQuality, save16)) say("Saved " + p);
     else say("Can't write " + p);
 }
 
 static void quickSave() {
     if (!havePic || pic.depth.empty()) return;
     const std::string p = defaultOut(pic.path);
-    if (saveDepth(p, Depth::render(pic.depth, look), pic.w, pic.h, Depth::channels(look), jpegQuality)) say("Saved " + p);
+    if (writeDepth(p, pic.depth, look, pic.w, pic.h, jpegQuality, save16)) say("Saved " + p);
     else say("Can't write " + p);
 }
 
@@ -396,6 +398,8 @@ static void panel(ImVec2 pos, ImVec2 size) {
     ImGui::PushStyleColor(ImGuiCol_Text, col4(C_PINK)); ImGui::TextUnformatted("SAVE"); ImGui::PopStyleColor();
     ImGui::TextDisabled("JPEG quality");
     ImGui::SliderInt("##q", &jpegQuality, 60, 100);
+    ImGui::Checkbox("16-bit PNG", &save16);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Saves a 16-bit grey PNG: 65536 depth steps instead of 256, for 3D and displacement.\nAlways grey (the colour ramp is only for looking).");
     ImGui::PopItemWidth();
     const bool can = havePic && !pic.depth.empty();
     ImGui::BeginDisabled(!can);

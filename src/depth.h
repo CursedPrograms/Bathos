@@ -32,6 +32,8 @@ bool estimate(const uint8_t* rgb, int w, int h, const Params& p, std::vector<flo
 // the depth as pixels: 1 byte per pixel (grey) or 3 (colour)
 std::vector<uint8_t> render(const std::vector<float>& depth, const Look& look);
 inline int channels(const Look& look) { return look.colour ? 3 : 1; }
+// the depth as 16-bit grey (0..65535), for 3D and displacement: 65536 steps instead of 256. Ignores look.colour.
+std::vector<uint16_t> render16(const std::vector<float>& depth, const Look& look);
 // faces in the last estimate(), and why face depth didn't run (empty when it did)
 int facesFound();
 std::string faceError();

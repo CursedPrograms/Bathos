@@ -292,4 +292,15 @@ std::vector<uint8_t> render(const std::vector<float>& depth, const Look& look) {
     return img;
 }
 
+std::vector<uint16_t> render16(const std::vector<float>& depth, const Look& look) {
+    const float gamma = 1.0f / std::clamp(look.contrast, 0.2f, 5.0f);
+    std::vector<uint16_t> img(depth.size());
+    for (size_t i = 0; i < depth.size(); ++i) {
+        float t = std::pow(std::clamp(depth[i], 0.0f, 1.0f), gamma);
+        if (look.farBright) t = 1 - t;
+        img[i] = (uint16_t)std::lround(t * 65535);
+    }
+    return img;
+}
+
 }  // namespace Depth

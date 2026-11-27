@@ -1,7 +1,7 @@
 // bathos-cli - Bathos on the command line: a picture in, its depth map out. Near is bright, far is dark.
 //
 //   bathos-cli picture.jpg [more pictures...] [-o out.jpg|out.png] [--size 518] [--colour] [--far-bright]
-//              [--contrast 1.0] [--no-refine] [--quality 95]
+//              [--contrast 1.0] [--no-refine] [--quality 95] [--16bit]
 //
 // Or drop pictures onto bathos-cli.exe: each one gets <name>_depth.jpg beside it. Chimera's Filter > Bathos runs it.
 #include "depth.h"
@@ -36,7 +36,8 @@ static void usage() {
         "  --no-refine     skip the edge refine (by default the depth's edges follow the picture's)\n"
         "  --no-faces      skip the face shapes (by default each face gets a 3D face mesh's relief)\n"
         "  --face-relief X how strongly faces stand out, 0..3 (default 1)\n"
-        "  --quality N     JPEG quality, default 95\n");
+        "  --quality N     JPEG quality, default 95\n"
+        "  --16bit         a 16-bit grey PNG (65536 depth steps, for 3D and displacement); names it .png\n");
 }
 
 static int run(const std::vector<std::string>& args) {
@@ -45,6 +46,7 @@ static int run(const std::vector<std::string>& args) {
     Depth::Params prm;
     Depth::Look look;
     int quality = 95;
+    bool bits16 = false;
     for (size_t i = 0; i < args.size(); ++i) {
         const std::string& a = args[i];
         if ((a == "-o" || a == "--out") && i + 1 < args.size()) out = args[++i];
@@ -54,6 +56,7 @@ static int run(const std::vector<std::string>& args) {
         else if (a == "--colour" || a == "--color") look.colour = true;
         else if (a == "--far-bright") look.farBright = true;
         else if (a == "--no-refine") prm.refine = false;
+        else if (a == "--16bit" || a == "--16-bit") bits16 = true;
         else if (a == "--no-faces") prm.faces = false;
         else if (a == "--face-relief" && i + 1 < args.size()) prm.faceRelief = std::clamp((float)std::atof(args[++i].c_str()), 0.0f, 3.0f);
         else if (a == "-h" || a == "--help" || a == "/?") { usage(); return 0; }
@@ -67,7 +70,7 @@ static int run(const std::vector<std::string>& args) {
     int done = 0;
     for (const auto& in : inputs) {
         const fs::path p = fs::u8path(in);
-        const std::string dest = !out.empty() ? out : (p.parent_path() / (p.stem().u8string() + "_depth.jpg")).u8string();
+        const std::string dest = !out.empty() ? out : (p.parent_path() / (p.stem().u8string() + (bits16 ? "_depth.png" : "_depth.jpg"))).u8string();
         const auto t0 = std::chrono::steady_clock::now();
         int w, h, n;
         uint8_t* px = stbi_load(in.c_str(), &w, &h, &n, 3);
@@ -78,7 +81,8 @@ static int run(const std::vector<std::string>& args) {
         if (!ok) { std::printf("%s: %s\n", in.c_str(), err.c_str()); continue; }
         std::error_code ec;
         if (dest.find_first_of("/\\") != std::string::npos) fs::create_directories(fs::u8path(dest).parent_path(), ec);
-        if (!saveDepth(dest, Depth::render(depth, look), w, h, Depth::channels(look), quality)) { std::printf("can't write %s\n", dest.c_str()); continue; }
+        if (bits16 && lowerExt(dest) != "png") std::printf("  (16-bit needs a .png name: %s is 8-bit)\n", dest.c_str());
+        if (!writeDepth(dest, depth, look, w, h, quality, bits16)) { std::printf("can't write %s\n", dest.c_str()); continue; }
         ++done;
         const int nf = Depth::facesFound();
         const std::string faces = nf == 1 ? ", 1 face" : nf > 1 ? ", " + std::to_string(nf) + " faces" : "";

@@ -46,7 +46,8 @@ Entertainment's creative suite. **[Website](https://cursedprograms.github.io/Bat
 - **Refined edges:** a guided filter snaps the depth's edges to the picture's own outlines (hair, branches,
   skylines), so the map doesn't show the blocky steps of the model's 518 px view.
 - **The window:** drop a picture; drag the wipe between it and its depth; change the detail, the colour ramp, near or
-  far bright, and contrast; save beside the picture or anywhere (JPEG, or lossless PNG).
+  far bright, and contrast; save beside the picture or anywhere (JPEG, lossless PNG, or a 16-bit grey PNG: 65536
+  depth steps instead of 256, for 3D and displacement).
 - **Batches:** drop several pictures at once, or pass them to `bathos-cli`: each gets `<name>_depth.jpg` beside it.
 - **A Chimera plugin:** in [Chimera](https://github.com/CursedPrograms/Chimera), Filter > Bathos > Depth Map
   puts the depth of the picture (or a layer) in as a new layer, masked to the selection.
@@ -84,6 +85,7 @@ bathos-cli picture.jpg [more pictures...] [options]
   --no-faces      skip the face shapes
   --face-relief X how strongly faces stand out, 0..3 (default 1)
   --quality N     JPEG quality, default 95
+  --16bit         a 16-bit grey PNG (65536 depth steps, for 3D and displacement); names it .png
 ```
 
 Dropping pictures onto `bathos-cli.exe` works too.
