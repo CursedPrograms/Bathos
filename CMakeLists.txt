@@ -57,7 +57,7 @@ add_library(imgui STATIC
 target_include_directories(imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 target_link_libraries(imgui PUBLIC SDL2::SDL2 OpenGL::GL)
 
-set(GUI_SOURCES src/gui.cpp)
+set(GUI_SOURCES src/gui.cpp src/splash.cpp)
 if(WIN32 AND EXISTS ${CMAKE_SOURCE_DIR}/src/app.rc)
     list(APPEND GUI_SOURCES src/app.rc)
 endif()

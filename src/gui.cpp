@@ -6,6 +6,7 @@
 //   Bathos --capture out.bmp [picture]     a screenshot from a hidden window, then quit
 #include "depth.h"
 #include "save.h"
+#include "splash.h"
 #include "stb_image.h"
 
 #include <SDL.h>
@@ -78,12 +79,22 @@ static void loadFont() {
     for (const char* f : fonts)
         if (fileExists(f)) {
             static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2190, 0x21FF, 0x2600, 0x26FF, 0};
-            io.Fonts->AddFontFromFileTTF(f, 16.0f, nullptr, ranges);
-            if (fileExists("C:/Windows/Fonts/seguisym.ttf")) {   // the credit's star
-                ImFontConfig merge; merge.MergeMode = true;
-                static const ImWchar sym[] = {0x2190, 0x21FF, 0x2600, 0x26FF, 0};
-                io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/seguisym.ttf", 16.0f, &merge, sym);
-            }
+            // the interface font, then the splash's: a light one for the name, a small one for the credits; the
+            // credit's star comes from Windows' symbol font
+            auto add = [&](const char* file, float size) {
+                ImFont* font = io.Fonts->AddFontFromFileTTF(file, size, nullptr, ranges);
+                if (fileExists("C:/Windows/Fonts/seguisym.ttf")) {
+                    ImFontConfig merge; merge.MergeMode = true;
+                    static const ImWchar sym[] = {0x2190, 0x21FF, 0x2600, 0x26FF, 0};
+                    io.Fonts->AddFontFromFileTTF("C:/Windows/Fonts/seguisym.ttf", size, &merge, sym);
+                }
+                return font;
+            };
+            add(f, 16.0f);
+            const char* light = fileExists("C:/Windows/Fonts/segoeuil.ttf") ? "C:/Windows/Fonts/segoeuil.ttf" : f;
+            ImFont* title = add(light, 50.0f);
+            ImFont* smallFont = add(f, 13.0f);
+            Splash::setFonts(title, smallFont);
             return;
         }
     io.Fonts->AddFontDefault();
@@ -421,9 +432,12 @@ static void panel(ImVec2 pos, ImVec2 size) {
 
 static void about() {
     if (showAbout) { ImGui::OpenPopup("About Bathos"); showAbout = false; }
-    ImGui::SetNextWindowSize(ImVec2(470, 0));
-    if (ImGui::BeginPopupModal("About Bathos", nullptr, ImGuiWindowFlags_NoResize)) {
-        ImGui::PushStyleColor(ImGuiCol_Text, col4(C_PINK)); ImGui::TextUnformatted("Bathos " BATHOS_VERSION); ImGui::PopStyleColor();
+    ImGui::SetNextWindowSize(ImVec2(Splash::W + 16, 0));
+    if (ImGui::BeginPopupModal("About Bathos", nullptr, ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoTitleBar)) {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        Splash::draw(ImGui::GetWindowDrawList(), at.x, at.y, nullptr, -1);
+        ImGui::Dummy(ImVec2(Splash::W, Splash::H));
+        ImGui::Spacing();
         ImGui::TextWrapped("A picture in, its depth map out. Part of Atelier, Cursed Entertainment's creative suite.");
         ImGui::Spacing();
         ImGui::TextWrapped("Depth: Depth Anything V2 Small (Yang et al., Apache-2.0), run by ONNX Runtime (MIT). "
@@ -484,7 +498,7 @@ int main(int argc, char** argv) {
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-    const Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (capture.empty() ? 0 : SDL_WINDOW_HIDDEN);
+    const Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_HIDDEN;   // shown after the splash
     window = SDL_CreateWindow("Bathos", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1400, 860, flags);
     if (!window) return 1;
     SDL_SetWindowMinimumSize(window, 820, 520);
@@ -492,17 +506,74 @@ int main(int argc, char** argv) {
     SDL_GL_MakeCurrent(window, gl);
     SDL_GL_SetSwapInterval(1);
     char* bp = SDL_GetBasePath();
-    if (bp) { if (SDL_Surface* icon = SDL_LoadBMP((std::string(bp) + "assets/icon.bmp").c_str())) { SDL_SetWindowIcon(window, icon); SDL_FreeSurface(icon); } SDL_free(bp); }
+    SDL_Surface* icon = bp ? SDL_LoadBMP((std::string(bp) + "assets/icon.bmp").c_str()) : nullptr;
+    if (bp) SDL_free(bp);
+    if (icon) SDL_SetWindowIcon(window, icon);
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     loadFont();
     applyStyle();
-    ImGui_ImplSDL2_InitForOpenGL(window, gl);
+
+    // the splash: a small borderless window sharing the main window's OpenGL context, up while the depth model loads
+    SDL_Window* splashWin = nullptr;
+    if (capture.empty()) {
+        splashWin = SDL_CreateWindow("Bathos", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, (int)Splash::W, (int)Splash::H, SDL_WINDOW_OPENGL | SDL_WINDOW_BORDERLESS);
+        if (splashWin && SDL_GL_MakeCurrent(splashWin, gl) != 0) { SDL_DestroyWindow(splashWin); splashWin = nullptr; SDL_GL_MakeCurrent(window, gl); }
+        if (splashWin && icon) SDL_SetWindowIcon(splashWin, icon);
+    }
+    if (icon) SDL_FreeSurface(icon);
+    ImGui_ImplSDL2_InitForOpenGL(splashWin ? splashWin : window, gl);
     ImGui_ImplOpenGL3_Init("#version 330");
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
-    if (!file.empty()) openPicture(file);
+
+    // load the model now (the first picture is quicker for it); a first run's download goes on behind the window
+    if (capture.empty()) {
+        busy = true;
+        worker = std::thread([] {
+            std::string err;
+            if (!Depth::loaded() && !Depth::load(err, say)) say(err); else say("Drop a picture to start");
+            busy = false;
+        });
+    }
+    if (splashWin) {
+        const Uint32 start = SDL_GetTicks();
+        bool skip = false;
+        for (;;) {
+            SDL_Event e;
+            while (SDL_PollEvent(&e)) {
+                ImGui_ImplSDL2_ProcessEvent(&e);
+                if (e.type == SDL_QUIT) quit = true;
+                if (e.type == SDL_MOUSEBUTTONDOWN || (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_ESCAPE)) skip = true;
+            }
+            const Uint32 t = SDL_GetTicks() - start;
+            const bool ready = !busy;
+            if (skip || quit || (ready && t >= 1500) || t >= 30000) break;
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplSDL2_NewFrame();
+            ImGui::NewFrame();
+            std::string line;
+            { std::lock_guard<std::mutex> g(mtx); line = status; }
+            // no counts from the loader: the line creeps along while it works, and fills when it's done
+            const float p = ready ? 1.0f : 0.05f + 0.85f * std::min(1.0f, t / 4000.0f);
+            Splash::draw(ImGui::GetBackgroundDrawList(), 0, 0, ready ? "Ready" : (line.empty() ? "Loading the depth model..." : line.c_str()), p);
+            ImGui::Render();
+            int sw, sh;
+            SDL_GL_GetDrawableSize(splashWin, &sw, &sh);
+            glViewport(0, 0, sw, sh);
+            glClearColor(0.1f, 0.1f, 0.1f, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+            SDL_GL_SwapWindow(splashWin);
+        }
+        ImGui_ImplSDL2_Shutdown();
+        SDL_DestroyWindow(splashWin);
+        SDL_GL_MakeCurrent(window, gl);
+        ImGui_ImplSDL2_InitForOpenGL(window, gl);
+    }
+    if (capture.empty()) { SDL_ShowWindow(window); SDL_RaiseWindow(window); }
+    if (!file.empty()) { if (busy) pending.push_back(file); else openPicture(file); }
 
     int frames = 0;
     std::vector<std::string> drops;
